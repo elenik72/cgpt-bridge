@@ -75,8 +75,74 @@ fn has_widget(text: &str) -> bool {
     false
 }
 
+/// The text with a lone tag around a fenced block taken off: `<escape>` in
+/// front of an opening fence on its line, `</escape>` after a closing fence
+/// (live 07.12: ChatGPT wrapped its `tool_calls` block so, and the repair
+/// too). Only a bare tag name counts, no attributes: `<CodeBlock ...>` is
+/// read by [`codeblocks_to_fences`].
+fn unwrap_tagged_fences(text: &str) -> Cow<'_, str> {
+    if !text.contains('<') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        match tagged_fence_open(body).or_else(|| tagged_fence_close(body)) {
+            Some(fence) => {
+                changed = true;
+                out.push_str(fence);
+                out.push_str(&line[body.len()..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Length of the tag name at the start of `s`: a letter, then letters,
+/// digits, `_` and `-`.
+fn tag_name_len(s: &str) -> usize {
+    let mut chars = s.char_indices();
+    match chars.next() {
+        Some((_, c)) if c.is_ascii_alphabetic() => {}
+        _ => return 0,
+    }
+    chars
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_' || *c == '-'))
+        .map_or(s.len(), |(i, _)| i)
+}
+
+/// `<tag>` then an opening fence: the fence line without the tag.
+fn tagged_fence_open(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix('<')?;
+    let n = tag_name_len(rest);
+    let fence = rest.get(n..)?.strip_prefix('>')?.trim_start();
+    (n > 0 && fence_open(fence).is_some()).then_some(fence)
+}
+
+/// A bare closing fence then `</tag>`: the fence without the tag.
+fn tagged_fence_close(line: &str) -> Option<&str> {
+    let t = line.trim_end();
+    let at = t.rfind("</")?;
+    let name = t[at + 2..].strip_suffix('>')?;
+    if name.is_empty() || tag_name_len(name) != name.len() {
+        return None;
+    }
+    let fence = t[..at].trim_end();
+    let marks = fence.trim_start();
+    let bare =
+        marks.len() >= 3 && (marks.bytes().all(|b| b == b'`') || marks.bytes().all(|b| b == b'~'));
+    bare.then_some(fence)
+}
+
 pub fn parse_reply(text: &str, tools: &[Tool]) -> ParseOutcome {
     let (text, stray_calls_tag) = codeblocks_to_fences(text);
+    let text = unwrap_tagged_fences(&text);
     let text = &*text;
     // The whole answer twice over, word for word (seen live with the label
     // `tool_calls id="..."`, cause not confirmed): the calls of one copy,
@@ -1207,6 +1273,30 @@ mod tests {
                 prefix: String::new(),
                 calls: vec![("read".into(), json!({"path": "b", "verbose": null}))],
             }
+        );
+    }
+
+    #[test]
+    fn a_block_wrapped_in_a_lone_tag_is_read() {
+        // Live 07.12: `<escape>` before the opening fence, `</escape>` after
+        // the closing one.
+        let text = "<escape>```tool_calls\n[{\"name\": \"read\", \"arguments\": {\"path\": \"b\"}}]\n```</escape>";
+        assert_eq!(
+            parse_reply(text, &tools()),
+            ParseOutcome::Calls {
+                prefix: String::new(),
+                calls: vec![("read".into(), json!({"path": "b"}))],
+            }
+        );
+        // A tag with attributes, or text after the tag, is not a wrapper.
+        let attrs = "<span class=\"x\">```tool_calls\n[{\"name\": \"read\", \"arguments\": {\"path\": \"b\"}}]\n```";
+        assert!(!matches!(
+            parse_reply(attrs, &tools()),
+            ParseOutcome::Calls { .. }
+        ));
+        assert_eq!(
+            unwrap_tagged_fences("<b>bold</b>\n```x</b> y"),
+            "<b>bold</b>\n```x</b> y"
         );
     }
 
