@@ -37,39 +37,43 @@ const WAIT: Duration = Duration::from_secs(30);
 /// timeout and inside the host's grace, 1 s before its end.
 const EXT_LATE_MS: u64 = HOST_TIMEOUT_GRACE_MS - 1_000;
 
-/// The host binary of this build, next to the `deps/` directory of this
-/// test. It is built once per test process, so a run of the gateway alone
-/// never tests a stale host (a no-op when `cargo test --workspace` has just
-/// built it).
+/// Build the native host once per test process and use the executable path
+/// reported by Cargo. The gateway test can live in a different build
+/// directory from the host, especially with a split target/build directory.
 fn host_bin() -> PathBuf {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let exe = std::env::current_exe().expect("test executable path");
-        let dir = exe
-            .parent()
-            .and_then(Path::parent)
-            .expect("test executable in target/<profile>/deps");
-        let bin = dir.join(format!("cgpt-bridge-host{}", std::env::consts::EXE_SUFFIX));
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let mut cmd = Command::new(cargo);
-        cmd.args(["build", "-p", "cgpt-bridge-host"]);
-        if dir.ends_with("release") {
-            cmd.arg("--release");
-        }
-        let out = cmd.output().expect("run cargo build");
+        let out = Command::new(cargo)
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                "cgpt-bridge-host",
+                "--bin",
+                "cgpt-bridge-host",
+                "--message-format=json-render-diagnostics",
+            ])
+            .output()
+            .expect("run cargo build");
         assert!(
             out.status.success(),
             "building cgpt-bridge-host failed:\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        // A build into another target dir (`--target`, `--target-dir`)
-        // leaves nothing here.
-        assert!(
-            bin.exists(),
-            "{} not found; run `cargo test --workspace`",
-            bin.display()
-        );
-        bin
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find_map(|message| {
+                if message["reason"] == "compiler-artifact"
+                    && message["target"]["name"] == "cgpt-bridge-host"
+                {
+                    message["executable"].as_str().map(PathBuf::from)
+                } else {
+                    None
+                }
+            })
+            .expect("cargo build did not report a cgpt-bridge-host executable")
     })
     .clone()
 }
