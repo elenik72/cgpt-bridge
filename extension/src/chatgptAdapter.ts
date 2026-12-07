@@ -495,14 +495,11 @@ function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: strin
   }
 }
 
-// `beforeSend` runs right before the click (or the Enter fallback); it may
-// throw to abort without sending — the last moment to check for a Stop or a
-// page that left the target chat. `shimEpoch` is the pageShim's epoch for
-// this request (`setPageShimActive`). `deadline` (epoch ms) is the ask's: the
-// Enter fallback's wait for a send sign ends before it. Resolves with that
-// epoch's reports posted since the click, in order: a short (say, empty)
-// answer's stream may end before the send sign is seen, and its reports
-// belong to the answer wait (`WaitForAnswerOptions.earlyShimReports`).
+// `beforeSend` runs immediately before the click (or the Enter fallback);
+// it may throw to abort without sending. `shimEpoch` is the pageShim's epoch
+// for this request. `deadline` (epoch ms) is the ask's: the wait for a send
+// sign ends before it. Resolves with that epoch's reports since submission
+// so that even a stream that ends during this wait reaches the answer wait.
 export async function submit(
   beforeSend: () => void = () => {},
   shimEpoch: number | null = null,
@@ -516,7 +513,9 @@ export async function submit(
     const watch = watchSend(shimEpoch);
     try {
       button.click();
-      await resendWhileStillInComposer(watch, beforeSend);
+      // No page signal (yet) does not prove that the page dropped the click.
+      // Leave a late response to the answer wait instead of clicking again.
+      await waitForPage(watch.sent, sendSignWaitMs(SEND_CONFIRM_MS, deadline));
     } finally {
       watch.dispose();
     }
@@ -546,15 +545,8 @@ export async function submit(
       );
     }
     // A consumed Enter is not a send either (an editor consumes it while it
-    // cannot send): it counts only with a sign that the prompt went out,
-    // given as long as a click with its retries, but ending before the
-    // ask's deadline so that this error reaches the caller (the host gives
-    // up on a silent extension 5 s past it). The page may clear the composer
-    // late, so no sign does not prove nothing was sent.
-    const signWaitMs = Math.min(
-      SEND_CONFIRM_MS * (SEND_RETRIES + 1),
-      Math.max(0, deadline - SEND_SIGN_DEADLINE_MARGIN_MS - Date.now()),
-    );
+    // cannot send): it counts only with a sign that the prompt went out.
+    const signWaitMs = sendSignWaitMs(ENTER_CONFIRM_MS, deadline);
     if (!(await waitForPage(watch.sent, signWaitMs))) {
       throw new SendButtonNotFoundError(
         "Send button not found; the Enter-key fallback shows no sign the prompt was sent. " +
@@ -567,23 +559,8 @@ export async function submit(
   return watch.reports;
 }
 
-// Live (26.10.2026): a click on Send right after a 20 000-character prompt
-// was dropped: the text stayed in the composer and no reply came. Send is
-// pressed again only while nothing shows that the click went through; the
-// text still being in the composer alone is not enough, since the page may
-// clear it late.
-async function resendWhileStillInComposer(watch: SendWatch, beforeSend: () => void): Promise<void> {
-  for (let attempt = 0; attempt < SEND_RETRIES; attempt++) {
-    const sent = await waitForPage(watch.sent, SEND_CONFIRM_MS);
-    if (sent) return;
-    // A 429 on the answer stream is the page's answer to the click, even if
-    // the prompt is still in the composer: pressing Send again changes nothing.
-    if (watch.reports.some(isRateLimitSignal)) return;
-    const again = findSendButton();
-    if (!again) return;
-    beforeSend();
-    again.click();
-  }
+function sendSignWaitMs(timeoutMs: number, deadline: number): number {
+  return Math.min(timeoutMs, Math.max(0, deadline - SEND_SIGN_DEADLINE_MARGIN_MS - Date.now()));
 }
 
 interface SendWatch {
@@ -598,25 +575,24 @@ interface SendWatch {
 // already running at that moment counts only once it has ended), the address
 // changed (a new chat moves from `/` to `/c/…` on submit; in any case the
 // composer we typed into is not there any more), a user turn was added, or
-// the answer stream of this request started (pageShim `sse-start` in
-// `shimEpoch`).
+// the answer stream of this request started or returned HTTP 429.
 function watchSend(shimEpoch: number | null): SendWatch {
   const path = location.pathname;
   const turns = userTurnCount();
   let idleSeen = !isGenerating();
-  let streamStarted = false;
+  let streamSeen = false;
   const reports: ShimReport[] = [];
   const onShimMessage = (ev: MessageEvent): void => {
     const d = shimReport(ev, shimEpoch);
     if (d === null) return;
     reports.push(d);
-    if (d.kind === "sse-start") streamStarted = true;
+    if (d.kind === "sse-start" || isRateLimitSignal(d)) streamSeen = true;
   };
   window.addEventListener("message", onShimMessage);
   return {
     reports,
     sent: () => {
-      if (streamStarted || location.pathname !== path || userTurnCount() > turns) return true;
+      if (streamSeen || location.pathname !== path || userTurnCount() > turns) return true;
       const composer = findComposer();
       if (composer === null || composerText(composer).length === 0) return true;
       const generating = isGenerating();
@@ -673,10 +649,10 @@ async function waitForSendButton(timeoutMs: number): Promise<HTMLButtonElement |
   return null;
 }
 
-// How long a Send click gets to empty the composer, and how often it is repeated.
 const SEND_CONFIRM_MS = 4_000;
-const SEND_RETRIES = 2;
-// The Enter fallback's error is due this long before the ask's deadline.
+// Enter needs positive confirmation; allow for a page that clears the composer late.
+const ENTER_CONFIRM_MS = 12_000;
+// Leave time for the answer wait or to return an error before the ask's deadline.
 const SEND_SIGN_DEADLINE_MARGIN_MS = 1_000;
 
 // One selector per profile; querySelectorAll returns the union in document
@@ -1572,7 +1548,13 @@ export function assertAnsweredInTarget(
       `The page left project ${target.projectId} ${when}: at ${location.pathname}.`,
     );
   }
-  const turns = userTurnCount();
+  const users = userMessages();
+  const turns = users.length || document.querySelectorAll(TURN_STATE_SELECTOR).length;
+  if (users.length === 0 && turns > 1) {
+    throw new TargetMismatchError(
+      `Could not verify the new chat ${when}: no recognized user messages and ${turns} page turn containers at ${location.pathname}.`,
+    );
+  }
   if (turns !== 1) {
     throw new TargetMismatchError(
       `The new chat holds ${turns} user turns ${when}, want 1: at ${location.pathname}.`,
