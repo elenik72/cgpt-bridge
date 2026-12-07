@@ -216,6 +216,30 @@ test("audit.e3_new_chat_with_two_user_turns_fails_the_turn", async () => {
   }
 });
 
+// Live (07.12, Arc): while the answer streamed, the page showed the prompt in
+// two user nodes; the saved chat holds one. Copies of the prompt are one turn.
+test("audit.e3_new_chat_with_the_prompt_shown_twice_answers", async () => {
+  const chat = new AccountChat("/");
+  try {
+    chat.onSend = (prompt) => {
+      goTo("/c/local-chatgpt:d0b1");
+      const turn = chat.beginTurn();
+      turn.el.append(userBubble(prompt), userBubble(prompt));
+      later(100, () => {
+        turn.render("The answer.");
+        turn.finish();
+      });
+      later(600, () => goTo("/c/saved-dup"));
+    };
+    const reply = await ask("e3-dup", "project question", { target: { kind: "new_chat" } });
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.equal(reply.text, "The answer.");
+    assert.equal(reply.conversationUrl, "https://chatgpt.com/c/saved-dup");
+  } finally {
+    await settlePage();
+  }
+});
+
 test("audit.e3_slow_new_chat_submission_is_not_sent_twice", async () => {
   const chat = new AccountChat("/");
   chat.send.onClick = () => {

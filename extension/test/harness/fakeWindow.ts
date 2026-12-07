@@ -215,6 +215,10 @@ export class FakeElement {
     return this.attrs.has(name);
   }
 
+  get attributes(): { name: string; value: string }[] {
+    return Array.from(this.attrs, ([name, value]) => ({ name, value }));
+  }
+
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, value);
     domChanged();

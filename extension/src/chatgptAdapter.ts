@@ -1875,7 +1875,11 @@ export function assertAnsweredInTarget(
     );
   }
   const users = userMessages();
-  const turns = users.length || document.querySelectorAll(TURN_STATE_SELECTOR).length;
+  // Live (07.12, Arc): while the answer streams, the page may render the
+  // prompt twice; the saved chat then holds one message. Copies of the same
+  // text, and nodes without text, are one message, not a second one typed in.
+  const distinct = new Set(users.map((u) => matchKey(u.textContent ?? "")).filter((k) => k !== ""));
+  const turns = users.length > 0 ? distinct.size : document.querySelectorAll(TURN_STATE_SELECTOR).length;
   if (users.length === 0 && turns > 1) {
     throw new TargetMismatchError(
       `Could not verify the new chat ${when}: no recognized user messages and ${turns} page turn containers at ${location.pathname}.`,
@@ -1887,7 +1891,8 @@ export function assertAnsweredInTarget(
         (turns > 1
           ? " The bridge window shows another chat (switched by a click?) or a second message was " +
             "typed into it; the prompt was sent, and ChatGPT goes on answering it in its own chat."
-          : ""),
+          : "") +
+        ` User nodes: ${describeUserNodes(users, prompt)}.`,
     );
   }
   const bubbles = document.querySelectorAll<HTMLElement>(USER_BUBBLE_SELECTOR);
@@ -1899,6 +1904,20 @@ export function assertAnsweredInTarget(
       `The new chat's user message is not the prompt sent: at ${location.pathname}.`,
     );
   }
+}
+
+// For an error: each user node's data attributes, text length and whether it
+// holds the prompt's start. No message text.
+function describeUserNodes(users: readonly HTMLElement[], prompt: string): string {
+  if (users.length === 0) return "none";
+  const want = matchKey(prompt).slice(0, PROMPT_PREFIX_CHARS);
+  return users
+    .map((u) => {
+      const attrs = Array.from(u.attributes, (a) => a.name).filter((n) => n.startsWith("data-"));
+      const key = matchKey(u.textContent ?? "");
+      return `[${attrs.join(" ")}] len=${key.length}${want !== "" && key.includes(want) ? " prompt" : ""}`;
+    })
+    .join(", ");
 }
 
 // The state of the newest turn ("account" markup), or null: the others show none.
