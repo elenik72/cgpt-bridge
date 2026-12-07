@@ -720,14 +720,11 @@ function insertFiles(area: HTMLFormElement, composer: HTMLElement, files: readon
   );
 }
 
-// `beforeSend` runs right before the click (or the Enter fallback); it may
-// throw to abort without sending — the last moment to check for a Stop or a
-// page that left the target chat. `shimEpoch` is the pageShim's epoch for
-// this request (`setPageShimActive`). `deadline` (epoch ms) is the ask's: the
-// Enter fallback's wait for a send sign ends before it. Resolves with that
-// epoch's reports posted since the click, in order: a short (say, empty)
-// answer's stream may end before the send sign is seen, and its reports
-// belong to the answer wait (`WaitForAnswerOptions.earlyShimReports`).
+// `beforeSend` runs immediately before the click (or the Enter fallback);
+// it may throw to abort without sending. `shimEpoch` is the pageShim's epoch
+// for this request. `deadline` (epoch ms) is the ask's: the wait for a send
+// sign ends before it. Resolves with that epoch's reports since submission
+// so that even a stream that ends during this wait reaches the answer wait.
 // `sendBy` (epoch ms): the last moment the prompt may still be sent (the
 // caller's checkpoint refuses later); the wait for Send does not run past it.
 export async function submit(
@@ -810,7 +807,7 @@ interface SendWatch {
   dispose(): void;
 }
 
-// Signs, taken against the moment of the first click, that the prompt went
+// Signs, taken against the moment of submission, that the prompt went
 // out: the composer emptied, the page started generating (a generation
 // already running at that moment counts only once it has ended), the address
 // changed (a new chat moves from `/` to `/c/…` on submit; in any case the
@@ -899,7 +896,7 @@ const SLOW_WINDOW_HINT =
   "A ChatGPT window that is minimized or fully covered by other windows can be slowed " +
   "down by the browser (on Windows above all): keep it at least partly visible.";
 
-// How long a Send click gets to empty the composer, and how often it is repeated.
+// How long to look for an immediate confirmation after the one Send click.
 const SEND_CONFIRM_MS = 4_000;
 // Enter needs positive confirmation; allow for a page that clears the composer late.
 const ENTER_CONFIRM_MS = 12_000;

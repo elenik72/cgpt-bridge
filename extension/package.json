@@ -19,12 +19,12 @@
     "build": "npm run clean && npm run build:background && npm run build:content && npm run build:pageShim && npm run copy:manifest"
   },
   "devDependencies": {
-    "@types/chrome": "0.3.7",
-    "@types/node": "^22.20.5",
+    "@types/chrome": "0.3.10",
+    "@types/node": "^22.20.7",
     "cross-env": "^10.1.0",
     "esbuild": "0.28.2",
-    "rimraf": "^6.1.3",
+    "rimraf": "^6.1.4",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.4.1"
   }
 }

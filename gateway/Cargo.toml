@@ -17,7 +17,7 @@ cgpt-bridge-core = { path = "../core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tiny_http = "=0.12.0"
-getrandom = "0.4.3"
+getrandom = "0.4.4"
 
 [dev-dependencies]
 cgpt-bridge-protocol = { path = "../protocol", features = ["test-support"] }
