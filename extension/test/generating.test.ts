@@ -19,8 +19,7 @@ import {
   summarizeDiagnostics,
   type AdapterDiagnostics,
 } from "../src/chatgptAdapter";
-import { tabLoadTimeoutMessage, takeStop, type PageAskState } from "../src/askControl";
-import { CancelledError } from "../src/errors";
+import { tabLoadTimeoutMessage } from "../src/askControl";
 import { useAutoClock } from "./harness/clock";
 
 interface FakeElement {
@@ -316,22 +315,19 @@ test("submit.answer_stream_start_counts_as_sent", async () => {
   assert.equal(messageListeners.size, 0, "the stream listener is removed");
 });
 
-// A stream of an earlier shim epoch (an answer still streaming from a
-// previous ask), or a report without an epoch (a shim older than the
-// content script), says nothing about this click.
-test("submit.stream_start_of_another_epoch_does_not_count_as_sent", async () => {
+// A stream of an earlier shim epoch, or a report without an epoch from an
+// older shim, does not belong to this submission.
+test("submit.stream_start_of_another_epoch_is_not_returned", async () => {
   reset();
-  const { composer, send } = promptStaysInComposer();
+  const { send } = promptStaysInComposer();
   send.onClick = () => {
-    if (send.clicks === 2) composer.text = "";
     setTimeout(() => {
       postFromShim({ kind: "sse-start", text: "", epoch: 6 });
       postFromShim({ kind: "sse-start", text: "" });
     }, 10);
   };
-  await submit(undefined, 7);
-  assert.equal(send.clicks, 2, "the click was confirmed by another stream");
-  assert.equal(messageListeners.size, 0);
+  const reports = await submit(undefined, 7);
+  assert.deepEqual(reports, []);
 });
 
 // A 429 on the answer stream is an answer to the click: Send is not pressed
@@ -383,50 +379,14 @@ test("submit.stream_reports_before_the_click_are_not_returned", async () => {
     postFromShim({ kind: "sse-done", text: "before the click", epoch: 7 });
   }, 50);
   setTimeout(() => page.set(SEND, [send]), 300);
-  // The first click is confirmed by nothing (its stream's report is all
-  // that comes); the second one empties the composer.
-  send.onClick = () => {
-    if (send.clicks === 2) composer.text = "";
-    else setTimeout(() => postFromShim({ kind: "sse-done", text: "after the click", epoch: 7 }), 10);
-  };
+  send.onClick = () =>
+    setTimeout(() => postFromShim({ kind: "sse-start", text: "", epoch: 7 }), 10);
   const reports = await submit(undefined, 7);
-  assert.equal(send.clicks, 2, "the stream that started before the click confirmed it");
+  assert.equal(send.clicks, 1);
   assert.deepEqual(
     reports.map((r) => [r.kind, r.text]),
-    [["sse-done", "after the click"]],
+    [["sse-start", ""]],
   );
   assert.equal(messageListeners.size, 0);
 });
 
-test("submit.click_the_page_dropped_is_repeated", async () => {
-  reset();
-  const { composer, send } = promptStaysInComposer();
-  send.onClick = () => {
-    if (send.clicks === 2) composer.text = "";
-  };
-  let checks = 0;
-  await submit(() => {
-    checks++;
-  });
-  assert.equal(send.clicks, 2);
-  assert.equal(checks, 2);
-});
-
-test("submit.no_second_click_after_a_stop", async () => {
-  reset();
-  const { send } = promptStaysInComposer();
-  const ask: PageAskState = { id: "a1", cancelled: false, submitted: false, done: false };
-  send.onClick = () => {
-    // Stop arrives while the click is being confirmed.
-    setTimeout(() => assert.equal(takeStop(ask, "a1"), "press_for_ask"), 50);
-  };
-  await assert.rejects(
-    submit(() => {
-      if (ask.cancelled) throw new CancelledError();
-      ask.submitted = true;
-    }),
-    (err: Error) => err.name === "CancelledError",
-  );
-  assert.equal(send.clicks, 1);
-  assert.equal(messageListeners.size, 0);
-});

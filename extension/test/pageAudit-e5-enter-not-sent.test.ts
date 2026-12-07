@@ -56,8 +56,7 @@ test("audit.e5_enter_fallback_without_a_send_sign_errs_before_a_short_deadline",
 });
 
 // No Send button; the page consumes Enter and sends 4.5 s later (it may
-// clear the composer late, see resendWhileStillInComposer). The fallback
-// waits as long as a click does, so the late sign counts.
+// clear the composer late). The fallback waits long enough to see the sign.
 test("audit.e5_enter_fallback_with_a_late_send_sign_answers", async () => {
   const chat = new AccountChat("/c/abc", [{ id: "m0", text: "An earlier answer." }]);
   chat.send.remove();

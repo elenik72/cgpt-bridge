@@ -208,10 +208,8 @@ export function stopActionFor(ask: PageAskState | null, askId: string | undefine
 }
 
 /**
- * `stopActionFor`, applied: a stop about the running ask marks it cancelled,
- * so nothing more reaches the chat for it — before its prompt is sent it
- * aborts, after that it never clicks Send again (a click being re-tried
- * while the page confirms the first one, see `submit`).
+ * `stopActionFor`, applied: a stop about the running ask marks it cancelled.
+ * Before submitting that prevents the send; after submitting it ends the wait.
  */
 export function takeStop(ask: PageAskState | null, askId: string | undefined): StopAction {
   const action = stopActionFor(ask, askId);

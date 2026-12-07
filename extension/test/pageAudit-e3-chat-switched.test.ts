@@ -194,10 +194,12 @@ test("audit.e3_new_chat_with_two_user_turns_fails_the_turn", async () => {
     chat.onSend = () => {
       goTo("/c/local-chatgpt:5f0c");
       const own = chat.beginTurn();
+      own.el.append(userBubble("project question"));
       later(100, () => {
         own.render("Answer to the gateway's prompt.");
         own.finish();
         const other = chat.beginTurn();
+        other.el.append(userBubble("A different question"));
         later(100, () => {
           other.render("Answer to another message.");
           other.finish();
@@ -208,9 +210,47 @@ test("audit.e3_new_chat_with_two_user_turns_fails_the_turn", async () => {
     const reply = await ask("e3-new", "project question", { target: { kind: "new_chat" } });
     assert.equal(reply.ok, false, `answered with two user turns: ${JSON.stringify(reply)}`);
     assert.equal(reply.errorCode, "target_mismatch");
+    assert.match(reply.message ?? "", /holds 2 user turns/);
   } finally {
     await settlePage();
   }
+});
+
+test("audit.e3_slow_new_chat_submission_is_not_sent_twice", async () => {
+  const chat = new AccountChat("/");
+  chat.send.onClick = () => {
+    const prompt = chat.composerText;
+    // Send was accepted, but the page still looks unchanged at the time
+    // when the adapter used to click Send again.
+    later(4_500, () => {
+      chat.sentPrompts.push(prompt);
+      chat.composer.textContent = "";
+      goTo("/c/saved-slow");
+      const turn = chat.beginTurn();
+      turn.el.append(userBubble(prompt));
+      turn.render("The answer.");
+      turn.finish();
+    });
+  };
+  const reply = await ask("e3-slow", "project question", {
+    target: { kind: "new_chat" },
+    timeoutMs: 20_000,
+  }).finally(() => settlePage());
+  assert.deepEqual(chat.sentPrompts, ["project question"]);
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(reply.text, "The answer.");
+  assert.equal(reply.conversationUrl, "https://chatgpt.com/c/saved-slow");
+});
+
+test("audit.e3_unknown_turn_markup_does_not_report_two_user_messages", () => {
+  new AccountChat("/c/unknown-markup", [
+    { id: "m1", text: "First container" },
+    { id: "m2", text: "Second container" },
+  ]);
+  assert.throws(
+    () => assertAnsweredInTarget({ kind: "new_chat" }, "project question"),
+    { name: "TargetMismatchError", message: /no recognized user messages and 2 page turn containers/ },
+  );
 });
 
 // Seen live (block 6, 02.11): the new chat got its address, then the user

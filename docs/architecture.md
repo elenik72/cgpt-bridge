@@ -132,11 +132,11 @@ Responsibilities:
   1. `chatgptAdapter.isSupportedPage()` — verify the page is a chat UI we recognize.
   2. `chatgptAdapter.findComposer()` — locate the input element.
   3. `chatgptAdapter.setComposerText(text)` — set the value **without using the clipboard** and dispatch the input events needed for the framework to register the change.
-  4. `chatgptAdapter.submit()` — submit (Enter or send button).
+  4. `chatgptAdapter.submit()` — submit once (Send button, or Enter if there is no button). A slow page update is not a reason to submit again.
   5. `chatgptAdapter.waitForNewAnswer({ timeout })` — wait for a new assistant turn to appear and stabilize.
   6. `chatgptAdapter.getLastAssistantMessage()` — read the visible text of the new turn only.
 - Returns the answer text (and, for a gateway ask, the address of the chat it came from) on success, or a structured error with a code (`composer_not_found`, `answer_not_detected`, `target_mismatch`, `previous_answer_running`, and others; the service worker maps them to the host's `dom_failure`, `tab_unavailable`, `timeout`, `rate_limited`, `cancelled`, `tab_busy` or `bad_request`).
-- Right before typing and right before every Send click it checks that the extension context is still alive (`chrome.runtime.id`). After an extension reload or update the old content script is cut off but keeps running next to a newly injected one; an ask it was driving then ends without typing or sending anything more, so two scripts never write into one composer.
+- Right before typing and right before submitting it checks that the extension context is still alive (`chrome.runtime.id`). After an extension reload or update the old content script is cut off but keeps running next to a newly injected one; an ask it was driving then ends without typing or sending anything more, so two scripts never write into one composer.
 - The content script **does not** poll the page in the background. It does work only in response to a service-worker message. When idle, it consumes no CPU.
 
 ### 2.5 ChatGPT DOM adapter (`chatgptAdapter.ts`)

@@ -411,7 +411,7 @@ async function handleTestAsk(
       warning = await openProjectForNewChat(req.project, deadline);
     }
 
-    // Run right before typing and right before every send click: nothing
+    // Run right before typing and right before submitting: nothing
     // may reach the chat after a Stop, too close to the deadline, in a page
     // that has left the target chat, or from a script an extension reload
     // cut off (the new one may be typing into the same composer).
@@ -710,9 +710,8 @@ async function handleStop(
     case "press_for_ask":
       // Sent and still running. While active the shim swallows the page's
       // stop request, so put it to sleep before pressing Stop; the ask then
-      // finishes with whatever was generated so far (or fails "cancelled by
-      // stop" if it was still confirming its Send click; a gateway ask whose
-      // turn the page marks `cancelled` fails "cancelled" too).
+      // finishes with whatever was generated so far. A gateway ask whose
+      // turn the page marks `cancelled` fails "cancelled".
       // Unless the page does not show the ask's chat: then nothing is
       // pressed and the ask, cancelled, ends at once (target_mismatch, or
       // "cancelled by stop" when drifted markup hides its user turn). A
